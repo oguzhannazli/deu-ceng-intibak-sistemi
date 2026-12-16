@@ -19,8 +19,8 @@ Dokuz Eylül Üniversitesi Bilgisayar Mühendisliği Bölümü yatay geçiş, DG
 
 ### 1. Repoyu Klonlayın
 ```powershell
-git clone <REPO_URL>
-cd IntibakUygulamasi
+git clone https://github.com/oguzhannazli/deu-ceng-intibak-sistemi.git
+cd deu-ceng-intibak-sistemi
 ```
 
 ### 2. Yerel ONNX Modellerini Ekleyin (`models/` klasörü)
