@@ -1,0 +1,21 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "external_courses",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "universitySlug", "order": "ASCENDING" },
+        { "fieldPath": "curriculumYear", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "institutional_memory",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "universitySlug", "order": "ASCENDING" },
+        { "fieldPath": "curriculumYear", "order": "DESCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

@@ -1,0 +1,453 @@
+rules_version = '2';
+
+// ===============================================================
+// DEÜ Computer Engineering Course Equivalency Decision Support System
+// Cloud Firestore Security Rules — Zero-PII Cloud Architecture (KVKK)
+// ===============================================================
+//
+// Assumed Data Model
+// ===============================================================
+//
+// CRITICAL KVKK INVARIANT:
+//   NO student personal data (name, student ID, T.C. Kimlik No, transcript,
+//   grades, CGPA) is ever stored in Firestore. Every collection enforces a
+//   strict field allowlist (`hasOnly`) so extraneous/PII fields are rejected.
+//
+// Collection: users
+// Document ID: {userId} (Firebase Auth UID)
+// Provisioning: Admin SDK / Firebase Console ONLY (client create/delete denied)
+// Fields:
+//   - fullName: string (required, 1..120 chars) - Faculty member display name
+//   - title: string (optional/nullable, 0..120 chars) - Academic title (e.g., "Doç. Dr.")
+//   - email: string (required, valid email, <= 254 chars, immutable) - Institutional email
+//   - role: string (required, 'commission_member' | 'admin', immutable) - RBAC role
+//   - isActive: bool (required, immutable) - Account activation gate
+//
+// Collection: deu_courses
+// Document ID: {courseCode}
+// Fields:
+//   - code: string (required, 1..30 chars) - Course code (e.g., "CME 1203")
+//   - title: string (required, 1..250 chars) - Course title
+//   - semester: int (required, 0..8) - Curriculum semester (0 for elective pool)
+//   - isCompulsory: bool (required) - Compulsory vs. elective flag
+//   - theoryHours: int (required, 0..20) - Weekly theory hours
+//   - practiceHours: int (required, 0..20) - Weekly practice/lab hours
+//   - localCredit: number (required, 0..30) - DEÜ local credit
+//   - ects: number (required, 0..30) - ECTS credit
+//   - isPassFailOnly: bool (required) - Pass/Fail (S/B) only course flag
+//   - language: string (required, 'EN' | 'TR') - Medium of instruction
+//   - objectives: string (optional/nullable, <= 5000 chars) - Course objectives / aim
+//   - syllabusText: string (optional/nullable, <= 30000 chars) - Full syllabus text
+//   - weeklyTopics: list<string> (optional/nullable, <= 25 items, boundary items <= 500 chars)
+//   - embeddingBge384: list<number> (optional/nullable, <= 512 items) - BGE-Small vector
+//   - embeddingMulti384: list<number> (optional/nullable, <= 512 items) - Multilingual vector
+//   - updatedAt: timestamp (optional/nullable) - Last modification timestamp
+//   - updatedByUid: string (required, == request.auth.uid) - Acting member UID
+//
+// Collection: universities
+// Document ID: {uniSlug}
+// Fields:
+//   - slug: string (required, 1..80 chars, ^[a-z0-9_-]+$, == uniSlug, immutable)
+//   - name: string (required, 1..200 chars) - University display name
+//   - bolognaBaseUrl: string (optional/nullable, "" or http(s) URL <= 500 chars)
+//   - adapterType: string (optional/nullable, <= 60 chars) - Scraper adapter identifier
+//   - updatedAt: timestamp (optional/nullable) - Last modification timestamp
+//   - updatedByUid: string (required, == request.auth.uid) - Acting member UID
+//
+// Collection: external_courses
+// Document ID: {courseId} (e.g., "{universitySlug}_{curriculumYear}_{normalizedCode}")
+// Fields:
+//   - courseId: string (required, 1..150 chars, == courseId, immutable)
+//   - universitySlug: string (required, 1..80 chars, ^[a-z0-9_-]+$, immutable)
+//   - universityName: string (required, 1..200 chars)
+//   - curriculumYear: int (required, 2000..2100, immutable)
+//   - code: string (required, 1..30 chars)
+//   - title: string (required, 1..250 chars)
+//   - theoryHours: int (required, 0..20)
+//   - practiceHours: int (required, 0..20)
+//   - localCredit: number (required, 0..30)
+//   - ects: number (required, 0..30)
+//   - language: string (required, 1..20 chars)
+//   - objectives: string (optional/nullable, <= 5000 chars) - Course objectives / aim
+//   - syllabusText: string (optional/nullable, <= 30000 chars)
+//   - weeklyTopics: list<string> (optional/nullable, <= 25 items, boundary items <= 500 chars)
+//   - contentHash: string (optional/nullable, <= 128 chars) - SHA-256 hash
+//   - sourceUrl: string (optional/nullable, "" or http(s) URL <= 1000 chars)
+//   - syllabusSource: string (optional/nullable, <= 60 chars)
+//   - embedding384: list<number> (optional/nullable, <= 512 items)
+//   - version: int (required, == 1 on create, == resource.data.version + 1 on update)
+//   - updatedAt: timestamp (optional/nullable)
+//   - updatedByUid: string (required, == request.auth.uid)
+//
+// Collection: institutional_memory
+// Document ID: {matchId}
+// Fields:
+//   - matchId: string (required, 1..180 chars, == matchId, immutable)
+//   - universitySlug: string (required, 1..80 chars, ^[a-z0-9_-]+$, immutable)
+//   - curriculumYear: int (required, 2000..2100, immutable)
+//   - externalCourseCodes: list<string> (required, 1..5 items, each 1..30 chars)
+//   - deuCourseCode: string (required, 1..30 chars, immutable)
+//   - decision: string (required, 'MUAF' | 'RED')
+//   - llmCoveragePercent: number (optional/nullable, 0..100)
+//   - approvedByUid: string (required, == request.auth.uid)
+//   - approvedByName: string (required, 1..120 chars)
+//   - notes: string (optional/nullable, <= 2000 chars)
+//   - version: int (required, == 1 on create, == resource.data.version + 1 on update)
+//   - updatedAt: timestamp (optional/nullable)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Authentication & RBAC Helper Functions
+    // ===============================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function hasActiveMemberDoc(doc) {
+      let d = doc.data;
+      return d.isActive == true &&
+        d.role in ['commission_member', 'admin'];
+    }
+
+    function isActiveMember() {
+      let path = /databases/$(database)/documents/users/$(request.auth.uid);
+      return isSignedIn() &&
+        exists(path) &&
+        hasActiveMemberDoc(get(path));
+    }
+
+    function isAdmin() {
+      return isActiveMember() && userDoc().data.role == 'admin';
+    }
+
+    // ===============================================================
+    // Schema & Primitive Validation Helper Functions
+    // ===============================================================
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function uidUnchanged(field) {
+      return request.resource.data[field] is string &&
+        request.resource.data[field] == request.auth.uid;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string &&
+        val.size() >= minLen &&
+        val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidSlug(val) {
+      return val is string &&
+        val.size() >= 1 &&
+        val.size() <= 80 &&
+        val.matches('^[a-z0-9_-]+$');
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidOptionalUrl(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] == '' ||
+        (data[field] is string &&
+         data[field].size() <= maxLen &&
+         data[field].matches('^https?://.*'));
+    }
+
+    function isValidOptionalTimestamp(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] is timestamp;
+    }
+
+    function isIntInRange(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    function isNumberInRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isValidOptionalNumberInRange(data, field, minVal, maxVal) {
+      return !(field in data) ||
+        data[field] == null ||
+        isNumberInRange(data[field], minVal, maxVal);
+    }
+
+    function isValidEmbeddingList(vec, maxLen) {
+      return vec is list &&
+        vec.size() <= maxLen &&
+        (vec.size() == 0 ||
+         (vec[0] is number && vec[vec.size() - 1] is number));
+    }
+
+    function isValidOptionalEmbedding(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidEmbeddingList(data[field], maxLen);
+    }
+
+    // Expression-budget-safe list validation (stays well under Firestore's 1,000-expression limit)
+    function isValidWeeklyTopicsList(topics) {
+      return topics is list &&
+        topics.size() <= 25 &&
+        (topics.size() == 0 ||
+         (topics[0] is string && topics[0].size() <= 500 &&
+          topics[topics.size() - 1] is string && topics[topics.size() - 1].size() <= 500));
+    }
+
+    function isValidOptionalWeeklyTopics(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidWeeklyTopicsList(data[field]);
+    }
+
+    function isValidExternalCourseCodes(codes) {
+      return codes is list &&
+        codes.size() >= 1 &&
+        codes.size() <= 5 &&
+        (codes[0] is string && codes[0].size() >= 1 && codes[0].size() <= 30) &&
+        (codes.size() < 2 || (codes[1] is string && codes[1].size() >= 1 && codes[1].size() <= 30)) &&
+        (codes.size() < 3 || (codes[2] is string && codes[2].size() >= 1 && codes[2].size() <= 30)) &&
+        (codes.size() < 4 || (codes[3] is string && codes[3].size() >= 1 && codes[3].size() <= 30)) &&
+        (codes.size() < 5 || (codes[4] is string && codes[4].size() >= 1 && codes[4].size() <= 30));
+    }
+
+    function isValidCreateVersion(data) {
+      return data.version is int && data.version == 1;
+    }
+
+    function isValidUpdateVersion(data) {
+      return resource.data.version is int &&
+        data.version is int &&
+        data.version == resource.data.version + 1;
+    }
+
+    // ===============================================================
+    // Domain Validators (Invoked on BOTH create and update)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(['fullName', 'title', 'email', 'role', 'isActive']) &&
+        hasRequiredFields(['fullName', 'email', 'role', 'isActive']) &&
+        isValidString(data.fullName, 1, 120) &&
+        isValidOptionalString(data, 'title', 120) &&
+        isValidEmail(data.email) &&
+        data.role in ['commission_member', 'admin'] &&
+        data.isActive is bool;
+    }
+
+    function isValidDeuCourse(data) {
+      return hasOnlyAllowedFields([
+          'code', 'title', 'semester', 'isCompulsory',
+          'theoryHours', 'practiceHours', 'localCredit', 'ects',
+          'isPassFailOnly', 'language', 'objectives', 'syllabusText',
+          'weeklyTopics', 'embeddingBge384', 'embeddingMulti384',
+          'updatedAt', 'updatedByUid'
+        ]) &&
+        hasRequiredFields([
+          'code', 'title', 'semester', 'isCompulsory',
+          'theoryHours', 'practiceHours', 'localCredit', 'ects',
+          'isPassFailOnly', 'language', 'updatedByUid'
+        ]) &&
+        isValidString(data.code, 1, 30) &&
+        isValidString(data.title, 1, 250) &&
+        isIntInRange(data.semester, 0, 8) &&
+        data.isCompulsory is bool &&
+        isIntInRange(data.theoryHours, 0, 20) &&
+        isIntInRange(data.practiceHours, 0, 20) &&
+        isNumberInRange(data.localCredit, 0, 30) &&
+        isNumberInRange(data.ects, 0, 30) &&
+        data.isPassFailOnly is bool &&
+        data.language in ['EN', 'TR'] &&
+        isValidOptionalString(data, 'objectives', 5000) &&
+        isValidOptionalString(data, 'syllabusText', 30000) &&
+        isValidOptionalWeeklyTopics(data, 'weeklyTopics') &&
+        isValidOptionalEmbedding(data, 'embeddingBge384', 512) &&
+        isValidOptionalEmbedding(data, 'embeddingMulti384', 512) &&
+        isValidOptionalTimestamp(data, 'updatedAt') &&
+        uidUnchanged('updatedByUid');
+    }
+
+    function isValidUniversity(data, uniSlug) {
+      return hasOnlyAllowedFields([
+          'slug', 'name', 'bolognaBaseUrl', 'adapterType',
+          'updatedAt', 'updatedByUid'
+        ]) &&
+        hasRequiredFields(['slug', 'name', 'updatedByUid']) &&
+        isValidSlug(data.slug) &&
+        data.slug == uniSlug &&
+        isValidString(data.name, 1, 200) &&
+        isValidOptionalUrl(data, 'bolognaBaseUrl', 500) &&
+        isValidOptionalString(data, 'adapterType', 60) &&
+        isValidOptionalTimestamp(data, 'updatedAt') &&
+        uidUnchanged('updatedByUid');
+    }
+
+    function isValidExternalCourse(data, courseId) {
+      return hasOnlyAllowedFields([
+          'courseId', 'universitySlug', 'universityName', 'curriculumYear',
+          'code', 'title', 'theoryHours', 'practiceHours',
+          'localCredit', 'ects', 'language', 'objectives', 'syllabusText',
+          'weeklyTopics', 'contentHash', 'sourceUrl', 'syllabusSource',
+          'embedding384', 'version', 'updatedAt', 'updatedByUid'
+        ]) &&
+        hasRequiredFields([
+          'courseId', 'universitySlug', 'universityName', 'curriculumYear',
+          'code', 'title', 'theoryHours', 'practiceHours',
+          'localCredit', 'ects', 'language', 'version', 'updatedByUid'
+        ]) &&
+        isValidString(data.courseId, 1, 150) &&
+        data.courseId == courseId &&
+        isValidSlug(data.universitySlug) &&
+        isValidString(data.universityName, 1, 200) &&
+        isIntInRange(data.curriculumYear, 2000, 2100) &&
+        isValidString(data.code, 1, 30) &&
+        isValidString(data.title, 1, 250) &&
+        isIntInRange(data.theoryHours, 0, 20) &&
+        isIntInRange(data.practiceHours, 0, 20) &&
+        isNumberInRange(data.localCredit, 0, 30) &&
+        isNumberInRange(data.ects, 0, 30) &&
+        isValidString(data.language, 1, 20) &&
+        isValidOptionalString(data, 'objectives', 5000) &&
+        isValidOptionalString(data, 'syllabusText', 30000) &&
+        isValidOptionalWeeklyTopics(data, 'weeklyTopics') &&
+        isValidOptionalString(data, 'contentHash', 128) &&
+        isValidOptionalUrl(data, 'sourceUrl', 1000) &&
+        isValidOptionalString(data, 'syllabusSource', 60) &&
+        isValidOptionalEmbedding(data, 'embedding384', 512) &&
+        data.version is int &&
+        isValidOptionalTimestamp(data, 'updatedAt') &&
+        uidUnchanged('updatedByUid');
+    }
+
+    function isValidInstitutionalMemory(data, matchId) {
+      return hasOnlyAllowedFields([
+          'matchId', 'universitySlug', 'curriculumYear', 'externalCourseCodes',
+          'deuCourseCode', 'decision', 'llmCoveragePercent', 'approvedByUid',
+          'approvedByName', 'notes', 'version', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'matchId', 'universitySlug', 'curriculumYear', 'externalCourseCodes',
+          'deuCourseCode', 'decision', 'approvedByUid', 'approvedByName',
+          'version'
+        ]) &&
+        isValidString(data.matchId, 1, 180) &&
+        data.matchId == matchId &&
+        isValidSlug(data.universitySlug) &&
+        isIntInRange(data.curriculumYear, 2000, 2100) &&
+        isValidExternalCourseCodes(data.externalCourseCodes) &&
+        isValidString(data.deuCourseCode, 1, 30) &&
+        data.decision in ['MUAF', 'RED'] &&
+        isValidOptionalNumberInRange(data, 'llmCoveragePercent', 0, 100) &&
+        uidUnchanged('approvedByUid') &&
+        isValidString(data.approvedByName, 1, 120) &&
+        isValidOptionalString(data, 'notes', 2000) &&
+        data.version is int &&
+        isValidOptionalTimestamp(data, 'updatedAt');
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Faculty commission member profiles (provisioned only via Admin SDK / Console)
+    match /users/{userId} {
+      allow get: if isSignedIn() && (isOwner(userId) || isActiveMember());
+      allow list: if isActiveMember();
+      allow create: if false;
+      allow delete: if false;
+      allow update: if isActiveMember() &&
+        isOwner(userId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fullName', 'title']) &&
+        areImmutableFieldsUnchanged(['role', 'isActive', 'email']) &&
+        isValidUser(request.resource.data);
+    }
+
+    // DEÜ Computer Engineering target curriculum catalog
+    match /deu_courses/{courseCode} {
+      allow read: if isActiveMember();
+      allow create: if isActiveMember() &&
+        isValidDeuCourse(request.resource.data);
+      allow update: if isActiveMember() &&
+        isValidDeuCourse(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // External universities metadata registry
+    match /universities/{uniSlug} {
+      allow read: if isActiveMember();
+      allow create: if isActiveMember() &&
+        isValidUniversity(request.resource.data, uniSlug);
+      allow update: if isActiveMember() &&
+        areImmutableFieldsUnchanged(['slug']) &&
+        isValidUniversity(request.resource.data, uniSlug);
+      allow delete: if isAdmin();
+    }
+
+    // Year-indexed external university course syllabi pool (Zero student PII)
+    match /external_courses/{courseId} {
+      allow read: if isActiveMember();
+      allow create: if isActiveMember() &&
+        isValidCreateVersion(request.resource.data) &&
+        isValidExternalCourse(request.resource.data, courseId);
+      allow update: if isActiveMember() &&
+        areImmutableFieldsUnchanged(['courseId', 'universitySlug', 'curriculumYear']) &&
+        isValidUpdateVersion(request.resource.data) &&
+        isValidExternalCourse(request.resource.data, courseId);
+      allow delete: if isAdmin();
+    }
+
+    // Anonymous institutional memory of commission equivalency decisions (Zero student PII)
+    match /institutional_memory/{matchId} {
+      allow read: if isActiveMember();
+      allow create: if isActiveMember() &&
+        isValidCreateVersion(request.resource.data) &&
+        isValidInstitutionalMemory(request.resource.data, matchId);
+      allow update: if isActiveMember() &&
+        areImmutableFieldsUnchanged(['matchId', 'universitySlug', 'curriculumYear', 'deuCourseCode']) &&
+        isValidUpdateVersion(request.resource.data) &&
+        isValidInstitutionalMemory(request.resource.data, matchId);
+      allow delete: if isAdmin();
+    }
+
+    // Explicit default deny for all unmatched paths and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

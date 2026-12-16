@@ -1,0 +1,27 @@
+# .NET / Visual Studio build çıktıları
+bin/
+obj/
+bin_verify/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+TestResults/
+
+# Büyük yerel ONNX modelleri (>100 MB GitHub sınırı -> Releases üzerinden indirilir)
+models/
+
+# Gizli anahtarlar ve yerel yapılandırma dosyaları (ASLA GitHub'a gönderilmez!)
+gemini-key.txt
+.env
+*.env
+*service-account*.json
+*secret*
+
+# KVKK: Öğrenci transkripti, ders içerikleri veya üretilen muafiyet çıktıları (ASLA GitHub'a gönderilmez!)
+*.pdf
+*.xlsx
+*.xls
+*.docx
+*.doc
