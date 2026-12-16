@@ -15,13 +15,15 @@ rules_version = '2';
 //
 // Collection: users
 // Document ID: {userId} (Firebase Auth UID)
-// Provisioning: Admin SDK / Firebase Console ONLY (client create/delete denied)
+// Provisioning: Admin SDK / Firebase Console, or active admins creating
+//   non-admin 'commission_member' profiles (client delete always denied;
+//   client creation of 'admin' role always denied)
 // Fields:
 //   - fullName: string (required, 1..120 chars) - Faculty member display name
 //   - title: string (optional/nullable, 0..120 chars) - Academic title (e.g., "Doç. Dr.")
 //   - email: string (required, valid email, <= 254 chars, immutable) - Institutional email
 //   - role: string (required, 'commission_member' | 'admin', immutable) - RBAC role
-//   - isActive: bool (required, immutable) - Account activation gate
+//   - isActive: bool (required; immutable for self, toggleable by admin on commission_member) - Account activation gate
 //
 // Collection: deu_courses
 // Document ID: {courseCode}
@@ -385,17 +387,26 @@ service cloud.firestore {
     // Collection Rules
     // ===============================================================
 
-    // Faculty commission member profiles (provisioned only via Admin SDK / Console)
+    // Faculty commission member profiles (admins may provision non-admin commission_member docs; delete denied)
     match /users/{userId} {
       allow get: if isSignedIn() && (isOwner(userId) || isActiveMember());
       allow list: if isActiveMember();
-      allow create: if false;
-      allow delete: if false;
-      allow update: if isActiveMember() &&
-        isOwner(userId) &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fullName', 'title']) &&
-        areImmutableFieldsUnchanged(['role', 'isActive', 'email']) &&
+      allow create: if isAdmin() &&
+        userId != request.auth.uid &&
+        request.resource.data.role == 'commission_member' &&
         isValidUser(request.resource.data);
+      allow delete: if false;
+      allow update: if isValidUser(request.resource.data) && (
+        (isActiveMember() &&
+          isOwner(userId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fullName', 'title']) &&
+          areImmutableFieldsUnchanged(['role', 'isActive', 'email'])) ||
+        (isAdmin() &&
+          userId != request.auth.uid &&
+          resource.data.role == 'commission_member' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isActive', 'fullName', 'title']) &&
+          areImmutableFieldsUnchanged(['role', 'email']))
+      );
     }
 
     // DEÜ Computer Engineering target curriculum catalog

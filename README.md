@@ -47,7 +47,16 @@ setx GEMINI_API_KEY "SENIN_API_ANAHTARIN"
 ```powershell
 dotnet test
 ```
-Ardından **`IntibakUygulamasi.sln`** dosyasını Visual Studio 2022 ile açıp **`F5`** ile başlatın ve komisyon üyesi e-posta/şifrenizle giriş yapın.
+Ardından **`IntibakUygulamasi.sln`** dosyasını Visual Studio 2022 ile açıp **`F5`** ile başlatın (veya terminalden `dotnet run --project IntibakUygulamasi` komutunu çalıştırın).
+
+### 5. Test Giriş Bilgileri (Demo Komisyon Hesabı)
+Uygulamayı hızlıca denemek için aşağıdaki kısıtlı yetkili (`commission_member`) test profiliyle giriş yapabilirsiniz:
+
+| Alan | Değer |
+| :--- | :--- |
+| **E-posta** | `test@deu.edu.tr` |
+| **Şifre** | `test1234` |
+| **Rol** | `commission_member` (katalog silme / kullanıcı yönetimi yetkisi yoktur) |
 
 ## Gizlilik ve KVKK İlkeleri
 
